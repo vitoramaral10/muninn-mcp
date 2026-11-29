@@ -22,7 +22,7 @@ Your assistant forgets everything when the conversation ends. Muninn gives it so
 
 ```text
 you   ▸ How strong should the coffee be?
-model ▸ mem_search { "query": "how strong should the coffee be?" }
+model ▸ search { "query": "how strong should the coffee be?" }
         → food/coffee-brewing.md  §Method
           - [ratio] 1:16 coffee to water, by weight (adjust for the roast)
 model ▸ Your note says 1:16 by weight, adjusted for the roast.
@@ -51,7 +51,7 @@ Full-text BM25 (accent-insensitive) fused with embeddings from any OpenAI-compat
 <td valign="top">
 
 **🕸️ A knowledge graph from plain lists**<br>
-`- [decision] Use Postgres #db` is an observation; `- depends_on [[Auth service]]` is a relation. `mem_context` walks the graph in both directions.
+`- [decision] Use Postgres #db` is an observation; `- depends_on [[Auth service]]` is a relation. `context` walks the graph in both directions.
 
 </td>
 <td valign="top">
@@ -162,16 +162,16 @@ Headings split the note into passages that are searched on their own. Each `- [c
 
 | Tool | Does |
 |---|---|
-| `mem_search` | Ranked search: hybrid, text, semantic, title or permalink. Frontmatter filters, `since`, observations and relations, grep-style `lines`. |
-| `mem_read` | A note or file, whole or by section, line range or token budget. |
-| `mem_write` | Create or replace a note, optionally only if unchanged since read. |
-| `mem_edit` | Append, prepend, find and replace, replace or insert around a section, set frontmatter. |
-| `mem_move`, `mem_delete` | A note or a whole folder. |
-| `mem_list`, `mem_find` | One folder, or a recursive search by file name or frontmatter. |
-| `mem_context` | A note with its observations and the notes its relations reach. |
-| `mem_project` | The project, and what changed recently. |
-| `mem_schema` | Validate, infer and diff frontmatter schemas (Picoschema). |
-| `mem_man` | The manual, built from the tool descriptions. |
+| `search` | Ranked search: hybrid, text, semantic, title or permalink. Frontmatter filters, `since`, observations and relations, grep-style `lines`. |
+| `read` | A note or file, whole or by section, line range or token budget. |
+| `write` | Create or replace a note, optionally only if unchanged since read. |
+| `edit` | Append, prepend, find and replace, replace or insert around a section, set frontmatter. |
+| `move`, `delete` | A note or a whole folder. |
+| `list`, `find` | One folder, or a recursive search by file name or frontmatter. |
+| `context` | A note with its observations and the notes its relations reach. |
+| `project` | The project, and what changed recently. |
+| `schema` | Validate, infer and diff frontmatter schemas (Picoschema). |
+| `man` | The manual, built from the tool descriptions. |
 
 Every parameter is in the **[tool reference](docs/tools.md)**.
 

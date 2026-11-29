@@ -41,7 +41,7 @@ services:
 | `MUNINN_DATA_DIR` | `/data` | Where `muninn.db` lives. Created if missing. |
 | `MUNINN_PROJECT` | `main` | The project's name in tool calls, and the first segment of new permalinks. |
 | `MUNINN_PROJECT_ID` | | Another name accepted in `project`, such as an external id clients already use. |
-| `MUNINN_READ_ONLY` | | `1` hides `mem_write`, `mem_edit`, `mem_move` and `mem_delete`. |
+| `MUNINN_READ_ONLY` | | `1` hides `write`, `edit`, `move` and `delete`. |
 | `MUNINN_DEMOTE_CATEGORIES` | | Observation categories that rank after current facts, comma-separated, such as `superseded,closed`. Compared without case. |
 | `MUNINN_SCAN_SECONDS` | `15` | How often the folder is compared with the index. |
 | `EMBED_URL` | | Base URL of an OpenAI-compatible embedding server. Unset: text search only. |
@@ -92,7 +92,7 @@ At `info` (the default; `RUST_LOG=warn` hides these):
 - one line with the endpoint;
 - embedding progress about every 200 chunks, then `index complete`;
 - `scan: N notes changed on disk` whenever the scan picks up outside edits;
-- one line per tool call, such as `call mem_search mode=text ok 41ms 2310 chars`: the tool, the mode when given, the outcome (`ok`, `empty`, `error` or `invalid`), the time and the size of the answer. Arguments are not logged, since they hold note content.
+- one line per tool call, such as `call search mode=text ok 41ms 2310 chars`: the tool, the mode when given, the outcome (`ok`, `empty`, `error` or `invalid`), the time and the size of the answer. Arguments are not logged, since they hold note content.
 
 Failures go to `warn` and do not stop the server:
 
@@ -105,7 +105,7 @@ Failures go to `warn` and do not stop the server:
 | Symptom | Check |
 |---|---|
 | `semantic` says the embedding server did not answer | `EMBED_URL` is reachable from the container. The server was started with `--embedding`. |
-| Meaning search misses a note that was just written | Its passages are still waiting to be embedded. `mem_project` shows how many chunks have vectors. |
+| Meaning search misses a note that was just written | Its passages are still waiting to be embedded. `project` shows how many chunks have vectors. |
 | An edit made outside Muninn does not show up | Wait one `MUNINN_SCAN_SECONDS`. Make sure the file is not hidden and not behind a symlink. |
 | `MUNINN_NOTES_DIR ... is not a folder` at start | The notes volume is not mounted where the variable points. |
 | `unable to open database file` | `/data` is not writable by user 1000. |

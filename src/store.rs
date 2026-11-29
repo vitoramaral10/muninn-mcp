@@ -471,7 +471,7 @@ impl Store {
     pub fn require(&self, identifier: &str) -> Result<NoteRow> {
         match self.resolve(identifier)? {
             Some(n) => Ok(n),
-            None => bail!("Note not found: {identifier}. Find notes with mem_search or mem_list."),
+            None => bail!("Note not found: {identifier}. Find notes with `search` or `list`."),
         }
     }
 

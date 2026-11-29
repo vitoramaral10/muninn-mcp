@@ -7,12 +7,17 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ### Added
 - MCP 2026-07-28: a client that can ask its user (form elicitation) is asked to confirm, through
-  `input_required`, before `mem_delete` removes a note or a folder; a refusal deletes nothing. Clients
+  `input_required`, before `delete` removes a note or a folder; a refusal deletes nothing. Clients
   without elicitation, and older protocol versions, work as before.
 - `server/discover` and `tools/list` say they may be cached for an hour by anyone (`ttlMs`, `cacheScope: public`);
   the server's title is `Muninn`.
 
 ### Changed
+- **BREAKING**: the tools lose the `mem_` prefix and are named by what they do: `search`, `read`,
+  `write`, `edit`, `move`, `delete`, `list`, `find`, `context`, `project`, `schema` and `man`.
+  Clients already namespace tools by server (`mcp__muninn__search`), so the prefix only repeated it.
+  Instructions, prompts and allowlists that name `mem_*` tools must be updated; manual pages are
+  now `search(3)` and so on.
 - Bad arguments (two targets at once, a section command without `section`) are a tool error with the
   message, like any other failure, instead of a JSON-RPC invalid_params error.
 - `rmcp` 3.10 at least.

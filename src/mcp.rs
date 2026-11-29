@@ -1,4 +1,4 @@
-//! The MCP tools: the `mem_*` surface clients call.
+//! The MCP tools: the surface clients call, one tool per verb (`search`, `read`, `write`...).
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -301,7 +301,7 @@ pub struct WriteArgs {
     metadata: Option<Map<String, Value>>,
     /// Replace a note that already exists.
     overwrite: Option<bool>,
-    /// Replace the note only while it is still this revision (the checksum from mem_read). Implies overwrite.
+    /// Replace the note only while it is still this revision (the checksum from `read`). Implies overwrite.
     expected_checksum: Option<String>,
     /// text (readable, the default) or json (structured, for programs).
     #[serde(default)]
@@ -343,7 +343,7 @@ pub struct EditArgs {
     replace_subsections: bool,
     /// Frontmatter fields to set; other fields are kept.
     metadata: Option<Map<String, Value>>,
-    /// Edit only while the note is still this revision (from mem_read).
+    /// Edit only while the note is still this revision (from `read`).
     expected_checksum: Option<String>,
     /// text (readable, the default) or json (structured, for programs).
     #[serde(default)]
@@ -361,7 +361,7 @@ pub struct MoveArgs {
     identifier: Option<String>,
     /// The directory to move, with everything in it.
     path: Option<String>,
-    /// Move the note only while it is still this revision (from mem_read).
+    /// Move the note only while it is still this revision (from `read`).
     expected_checksum: Option<String>,
     /// text (readable, the default) or json (structured, for programs).
     #[serde(default)]
@@ -380,7 +380,7 @@ pub struct DeleteArgs {
     /// Required true to delete a directory.
     #[serde(default)]
     recursive: bool,
-    /// Delete the note only while it is still this revision (from mem_read).
+    /// Delete the note only while it is still this revision (from `read`).
     expected_checksum: Option<String>,
     /// text (readable, the default) or json (structured, for programs).
     #[serde(default)]
@@ -426,7 +426,7 @@ pub struct FindArgs {
     project: String,
     /// File-name glob, e.g. '*meeting*'. Not with `filters`.
     name: Option<String>,
-    /// Frontmatter filters, as in mem_search.
+    /// Frontmatter filters, as in `search`.
     filters: Option<Map<String, Value>>,
     /// Frontmatter fields to return per note (dot paths allowed). Needs `filters`.
     fields: Option<Vec<String>>,
@@ -548,7 +548,7 @@ fn d025() -> f64 {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ManArgs {
-    /// The page to read: a tool name such as 'mem_search' or 'mem-search(3)'.
+    /// The page to read: a tool name such as 'search' or 'search(3)'.
     page: Option<String>,
     /// Words to find in the manual; lists the pages that mention them all.
     query: Option<String>,
@@ -564,7 +564,7 @@ enum Found {
     Rel(RelRow, NoteRow, Option<NoteRow>, f64),
 }
 
-const WRITE_TOOLS: [&str; 4] = ["mem_write", "mem_edit", "mem_move", "mem_delete"];
+const WRITE_TOOLS: [&str; 4] = ["write", "edit", "move", "delete"];
 
 #[tool_router]
 impl Server {
@@ -624,10 +624,10 @@ impl Server {
     }
 
     #[tool(
-        description = "Search the knowledge base, ranked by relevance. `query` supports quoted phrases, AND/OR/NOT and tag:name. `mode` picks hybrid (meaning and words fused; the default when embeddings are configured), text, semantic, title or permalink (globs with *). Narrow with `filters` (frontmatter), `note_types`, `items` (note, observation, relation), `categories` and `since`. `lines` returns each hit's matching lines with context, like grep. `path` limits the search to a folder; `identifier` searches one note. Read full notes with mem_read.",
+        description = "Search the knowledge base, ranked by relevance. `query` supports quoted phrases, AND/OR/NOT and tag:name. `mode` picks hybrid (meaning and words fused; the default when embeddings are configured), text, semantic, title or permalink (globs with *). Narrow with `filters` (frontmatter), `note_types`, `items` (note, observation, relation), `categories` and `since`. `lines` returns each hit's matching lines with context, like grep. `path` limits the search to a folder; `identifier` searches one note. Read full notes with `read`.",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
-    async fn mem_search(&self, Parameters(a): Parameters<SearchArgs>) -> R {
+    async fn search(&self, Parameters(a): Parameters<SearchArgs>) -> R {
         if let Some(p) = &a.project {
             self.check_project(p)?;
         }
@@ -916,10 +916,10 @@ impl Server {
     }
 
     #[tool(
-        description = "Read a note or file by path, permalink, memory:// URL or exact title. Slice a long note with `section` (a heading), `start_line`/`end_line` or `max_tokens`; line numbers count the whole file, frontmatter included. `include_content=false` returns only the metadata and the checksum that mem_write, mem_edit, mem_move and mem_delete take as expected_checksum. Images come back as images. A missing note is an error: find notes with mem_search.",
+        description = "Read a note or file by path, permalink, memory:// URL or exact title. Slice a long note with `section` (a heading), `start_line`/`end_line` or `max_tokens`; line numbers count the whole file, frontmatter included. `include_content=false` returns only the metadata and the checksum that `write`, `edit`, `move` and `delete` take as expected_checksum. Images come back as images. A missing note is an error: find notes with `search`.",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
-    async fn mem_read(&self, Parameters(a): Parameters<ReadArgs>) -> R {
+    async fn read(&self, Parameters(a): Parameters<ReadArgs>) -> R {
         self.check_project(&a.project)?;
         let store = self.store();
         let Some(n) = store.resolve(&a.identifier)? else {
@@ -971,7 +971,7 @@ impl Server {
         let rel = inside(self.store(), &a.identifier)?;
         let path = self.store().abs(&rel);
         if !path.is_file() {
-            return fail(format!("Note not found: {}. Find notes with mem_search or mem_list.", a.identifier));
+            return fail(format!("Note not found: {}. Find notes with `search` or `list`.", a.identifier));
         }
         let bytes = std::fs::read(&path)?;
         let ext = rel.rsplit('.').next().unwrap_or("").to_lowercase();
@@ -993,10 +993,10 @@ impl Server {
     }
 
     #[tool(
-        description = "Create or replace a note. Give a file path as `identifier` ('notes/plan.md'), or `title` plus `directory`. The title comes from the content's frontmatter, then `title`, then the file name. An existing note is an error unless `overwrite=true`; pass `expected_checksum` (from mem_read) to replace only the revision you read. To change part of a note use mem_edit. Content may hold frontmatter, observations ('- [category] fact #tag') and relations ('- relation_type [[Other Note]]'). The result lists observations already saved that say nearly what this write added: update one of those rather than keep both.",
+        description = "Create or replace a note. Give a file path as `identifier` ('notes/plan.md'), or `title` plus `directory`. The title comes from the content's frontmatter, then `title`, then the file name. An existing note is an error unless `overwrite=true`; pass `expected_checksum` (from `read`) to replace only the revision you read. To change part of a note use `edit`. Content may hold frontmatter, observations ('- [category] fact #tag') and relations ('- relation_type [[Other Note]]'). The result lists observations already saved that say nearly what this write added: update one of those rather than keep both.",
         annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false)
     )]
-    async fn mem_write(&self, Parameters(a): Parameters<WriteArgs>) -> R {
+    async fn write(&self, Parameters(a): Parameters<WriteArgs>) -> R {
         self.check_project(&a.project)?;
         let store = self.store();
         let project = store.project.clone();
@@ -1017,7 +1017,7 @@ impl Server {
         if path.exists() {
             let allowed = a.overwrite.unwrap_or(false) || a.expected_checksum.is_some();
             if !allowed {
-                return fail(format!("{rel} already exists; pass overwrite=true to replace it, or edit it with mem_edit"));
+                return fail(format!("{rel} already exists; pass overwrite=true to replace it, or edit it with `edit`"));
             }
             if let Some(want) = &a.expected_checksum {
                 let have = checksum(&std::fs::read(&path)?);
@@ -1194,10 +1194,10 @@ impl Server {
     }
 
     #[tool(
-        description = "Change part of an existing note. `command`: append or prepend `content`; find_replace `find_text` with `content` (exact text that must occur `expected_replacements` times, default 1); replace_section, insert_before_section or insert_after_section for a `section` heading ('Decisions', 'Auth/Decisions', 'Decisions[1]'); set_metadata to merge `metadata` into the frontmatter without touching the body. `metadata` also merges with any other command. Pass `expected_checksum` (from mem_read) to edit only the revision you read. Like mem_write, the result lists observations already saved that say nearly what the edit added. Create notes with mem_write.",
+        description = "Change part of an existing note. `command`: append or prepend `content`; find_replace `find_text` with `content` (exact text that must occur `expected_replacements` times, default 1); replace_section, insert_before_section or insert_after_section for a `section` heading ('Decisions', 'Auth/Decisions', 'Decisions[1]'); set_metadata to merge `metadata` into the frontmatter without touching the body. `metadata` also merges with any other command. Pass `expected_checksum` (from `read`) to edit only the revision you read. Like `write`, the result lists observations already saved that say nearly what the edit added. Create notes with `write`.",
         annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false)
     )]
-    async fn mem_edit(&self, Parameters(a): Parameters<EditArgs>) -> R {
+    async fn edit(&self, Parameters(a): Parameters<EditArgs>) -> R {
         self.check_project(&a.project)?;
         let n = self.store().require(&a.identifier)?;
         self.guard_checksum(&n, &a.expected_checksum)?;
@@ -1253,10 +1253,11 @@ impl Server {
     }
 
     #[tool(
-        description = "Move or rename a note (`identifier`) or a directory (`path`) within the project. `destination` is the new project-relative path; ending it with '/' moves into that folder under the current name. Pass `expected_checksum` (from mem_read) to move a note only if it is still the revision you read. Links by title keep resolving; the permalink in the frontmatter does not change.",
+        name = "move",
+        description = "Move or rename a note (`identifier`) or a directory (`path`) within the project. `destination` is the new project-relative path; ending it with '/' moves into that folder under the current name. Pass `expected_checksum` (from `read`) to move a note only if it is still the revision you read. Links by title keep resolving; the permalink in the frontmatter does not change.",
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
     )]
-    async fn mem_move(&self, Parameters(a): Parameters<MoveArgs>) -> R {
+    async fn move_note(&self, Parameters(a): Parameters<MoveArgs>) -> R {
         self.check_project(&a.project)?;
         let store = self.store();
         let dest_raw = a.destination.trim();
@@ -1304,10 +1305,10 @@ impl Server {
     }
 
     #[tool(
-        description = "Delete a note (`identifier`) or a directory (`path`). A directory delete removes every file under it and needs `recursive=true`. Pass `expected_checksum` (from mem_read) to delete a note only if it is still the revision you read. A note that does not exist is an error. This cannot be undone.",
+        description = "Delete a note (`identifier`) or a directory (`path`). A directory delete removes every file under it and needs `recursive=true`. Pass `expected_checksum` (from `read`) to delete a note only if it is still the revision you read. A note that does not exist is an error. This cannot be undone.",
         annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false)
     )]
-    async fn mem_delete(&self, Parameters(a): Parameters<DeleteArgs>) -> R {
+    async fn delete(&self, Parameters(a): Parameters<DeleteArgs>) -> R {
         self.check_project(&a.project)?;
         let store = self.store();
         let what = match (&a.identifier, &a.path) {
@@ -1342,10 +1343,10 @@ impl Server {
     }
 
     #[tool(
-        description = "List one folder of the project: its subfolders, then its files with title, date and permalink. '/' lists the root. Filter files with `glob` and order them with `sort`. For a recursive search by name or frontmatter, use mem_find.",
+        description = "List one folder of the project: its subfolders, then its files with title, date and permalink. '/' lists the root. Filter files with `glob` and order them with `sort`. For a recursive search by name or frontmatter, use `find`.",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
-    async fn mem_list(&self, Parameters(a): Parameters<ListArgs>) -> R {
+    async fn list(&self, Parameters(a): Parameters<ListArgs>) -> R {
         self.check_project(&a.project)?;
         let store = self.store();
         let dir = inside(store, &a.path)?;
@@ -1411,10 +1412,10 @@ impl Server {
     }
 
     #[tool(
-        description = "Find files in the project, recursively. With `name`, match file names against a glob ('*meeting*'). With `filters`, match notes by frontmatter, e.g. {\"status\": \"active\"} or {\"priority\": {\"$in\": [\"high\"]}}, and with `fields` return just those frontmatter values per note. `path` limits the search to a folder. For ranked text or meaning search, use mem_search.",
+        description = "Find files in the project, recursively. With `name`, match file names against a glob ('*meeting*'). With `filters`, match notes by frontmatter, e.g. {\"status\": \"active\"} or {\"priority\": {\"$in\": [\"high\"]}}, and with `fields` return just those frontmatter values per note. `path` limits the search to a folder. For ranked text or meaning search, use `search`.",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
-    async fn mem_find(&self, Parameters(a): Parameters<FindArgs>) -> R {
+    async fn find(&self, Parameters(a): Parameters<FindArgs>) -> R {
         self.check_project(&a.project)?;
         if a.name.is_some() && a.filters.is_some() {
             return fail("use `name` or `filters`, not both");
@@ -1477,10 +1478,10 @@ impl Server {
     }
 
     #[tool(
-        description = "Follow the knowledge graph from a note: the note, its observations, and the notes its relations reach (both directions), up to `depth` hops (1-5). `identifier` is a path, permalink, memory:// URL, or a pattern such as 'specs/*'. `since` keeps only related notes changed recently. `compact` returns the graph without note bodies; read chosen notes with mem_read.",
+        description = "Follow the knowledge graph from a note: the note, its observations, and the notes its relations reach (both directions), up to `depth` hops (1-5). `identifier` is a path, permalink, memory:// URL, or a pattern such as 'specs/*'. `since` keeps only related notes changed recently. `compact` returns the graph without note bodies; read chosen notes with `read`.",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
-    async fn mem_context(&self, Parameters(a): Parameters<ContextArgs>) -> R {
+    async fn context(&self, Parameters(a): Parameters<ContextArgs>) -> R {
         self.check_project(&a.project)?;
         let store = self.store();
         let prefix = format!("{}/", store.project);
@@ -1600,7 +1601,7 @@ impl Server {
         description = "Projects. `command`: list (the project this server holds); recent (what changed lately in `project`: `since`, `items`, paging); create is not supported, this server holds one project.",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
-    async fn mem_project(&self, Parameters(a): Parameters<ProjectArgs>) -> R {
+    async fn project(&self, Parameters(a): Parameters<ProjectArgs>) -> R {
         let store = self.store();
         match a.command {
             ProjectCommand::List => {
@@ -1688,7 +1689,7 @@ impl Server {
         description = "Note schemas (Picoschema). `command`: validate notes against their schema (one `note_type`, one note by `identifier`, or every type that has a schema); infer a schema from the notes of a `note_type`; diff a `note_type`'s notes against its schema to find drift. A schema is a note with type: schema whose `entity` field names the note type it describes and whose `schema` field maps each field to its type; a field ending in '?' is optional.",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
-    async fn mem_schema(&self, Parameters(a): Parameters<SchemaArgs>) -> R {
+    async fn schema(&self, Parameters(a): Parameters<SchemaArgs>) -> R {
         self.check_project(&a.project)?;
         let notes = self.store().all_notes()?;
         let schemas: BTreeMap<String, Map<String, Value>> = notes
@@ -1791,10 +1792,10 @@ impl Server {
     }
 
     #[tool(
-        description = "Read this server's manual. With no arguments, the index of every page. `page` reads one tool's page ('mem_search' or 'mem-search(3)'). `query` lists the pages that mention every word given.",
+        description = "Read this server's manual. With no arguments, the index of every page. `page` reads one tool's page ('search' or 'search(3)'). `query` lists the pages that mention every word given.",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
-    async fn mem_man(&self, Parameters(a): Parameters<ManArgs>) -> R {
+    async fn man(&self, Parameters(a): Parameters<ManArgs>) -> R {
         let tools = self.tool_router.list_all();
         let page_of = |t: &Tool| -> String {
             let mut s = format!("{}(3)\n\n{}\n\nParameters:\n", t.name.replace('_', "-"), t.description.as_deref().unwrap_or(""));
@@ -1810,7 +1811,7 @@ impl Server {
             let want = p.trim().trim_end_matches("(3)").replace('-', "_");
             return match tools.iter().find(|t| t.name == want) {
                 Some(t) => text(page_of(t)),
-                None => fail(format!("No manual page {p:?}; mem_man with no arguments lists them")),
+                None => fail(format!("No manual page {p:?}; `man` with no arguments lists them")),
             };
         }
         let words: Vec<String> = a.query.as_deref().unwrap_or("").split_whitespace().map(search::fold).collect();
@@ -1837,15 +1838,15 @@ const STATIC_TTL_MS: u64 = 3_600_000;
 /// The key of the confirmation in the MRTR inputRequests.
 const CONFIRM: &str = "confirmar";
 
-/// What the user confirms before a call runs: only what cannot be undone. mem_move is not here
-/// because it never overwrites (a destination that exists is refused); mem_write with overwrite
-/// replaces a note, but so does mem_edit, and both are the ordinary way to change one.
+/// What the user confirms before a call runs: only what cannot be undone. `move` is not here
+/// because it never overwrites (a destination that exists is refused); `write` with overwrite
+/// replaces a note, but so does `edit`, and both are the ordinary way to change one.
 fn confirm_message(name: &str, args: Option<&JsonObject>) -> Option<String> {
     let arg = |k: &str| args.and_then(|a| a.get(k)).and_then(Value::as_str);
     match (name, arg("identifier"), arg("path")) {
-        ("mem_delete", Some(id), None) => Some(format!("Apagar a nota {id} do Muninn. Não dá para desfazer. Confirma?")),
+        ("delete", Some(id), None) => Some(format!("Apagar a nota {id} do Muninn. Não dá para desfazer. Confirma?")),
         // Without recursive the tool refuses a directory, so there is nothing to confirm.
-        ("mem_delete", None, Some(p)) if args.and_then(|a| a.get("recursive")) == Some(&Value::Bool(true)) => {
+        ("delete", None, Some(p)) if args.and_then(|a| a.get("recursive")) == Some(&Value::Bool(true)) => {
             Some(format!("Apagar a pasta {p} do Muninn, com tudo o que tem dentro. Não dá para desfazer. Confirma?"))
         }
         _ => None,
@@ -1888,8 +1889,8 @@ impl ServerHandler for Server {
             .with_server_info(Implementation::new("muninn-mcp", env!("CARGO_PKG_VERSION")).with_title("Muninn"))
             .with_instructions(
                 "A Markdown knowledge base: notes with frontmatter, observations ('- [category] fact #tag') \
-                 and relations ('- relation_type [[Other Note]]'). Search with mem_search (hybrid by default), read with mem_read, \
-                 follow links with mem_context, and write with mem_write and mem_edit. This server holds one project, so `project` may be omitted.",
+                 and relations ('- relation_type [[Other Note]]'). Search with `search` (hybrid by default), read with `read`, \
+                 follow links with `context`, and write with `write` and `edit`. This server holds one project, so `project` may be omitted.",
             )
     }
 
@@ -1973,9 +1974,9 @@ mod tests {
             Server::new(Arc::new(Ctx { store: Arc::clone(&store), embedder: None, vectors, read_only, project_id: None, demoted: vec![] }))
         };
         // The handler's view, which is what clients list and call.
-        assert!(ctx(true).get_tool("mem_write").is_none());
-        assert!(ctx(true).get_tool("mem_read").is_some());
-        assert!(ctx(false).get_tool("mem_write").is_some());
+        assert!(ctx(true).get_tool("write").is_none());
+        assert!(ctx(true).get_tool("read").is_some());
+        assert!(ctx(false).get_tool("write").is_some());
     }
 
     #[test]
@@ -2024,7 +2025,7 @@ mod tests {
             demoted: vec![],
         }));
         let args = serde_json::from_value(json!({"project": "main", "query": "tag:coffee"})).unwrap();
-        let out = s.mem_search(Parameters(args)).await.unwrap();
+        let out = s.search(Parameters(args)).await.unwrap();
         let body = serde_json::to_string(&out.content).unwrap();
         assert!(body.contains("a.md") && !body.contains("b.md"), "{body}");
     }
@@ -2051,13 +2052,13 @@ mod tests {
                 if !since.is_null() {
                     args["since"] = since;
                 }
-                let out = s.mem_context(Parameters(serde_json::from_value(args).unwrap())).await.unwrap();
+                let out = s.context(Parameters(serde_json::from_value(args).unwrap())).await.unwrap();
                 serde_json::to_string(&out.content).unwrap()
             }
         };
         assert!(context(Value::Null).await.contains("b.md"), "no limit by default");
         assert!(!context(json!("7d")).await.contains("(b.md"), "since still limits");
-        let found = s.mem_search(Parameters(serde_json::from_value(json!({"query": "old"})).unwrap())).await.unwrap();
+        let found = s.search(Parameters(serde_json::from_value(json!({"query": "old"})).unwrap())).await.unwrap();
         assert!(serde_json::to_string(&found.content).unwrap().contains("b.md"));
     }
 
@@ -2151,42 +2152,42 @@ mod tests {
                 let u = user(Some(answer));
                 let client = connect(&url, &u, true).await;
                 assert_eq!(client.peer_info().unwrap().protocol_version, ProtocolVersion::V_2026_07_28);
-                let (is_error, body) = call(&client, "mem_delete", json!({"identifier": note})).await;
+                let (is_error, body) = call(&client, "delete", json!({"identifier": note})).await;
                 assert!(!is_error && body.contains("nada foi alterado"), "{body}");
                 assert!(exists(note), "a refusal reached the delete");
                 assert_eq!(u.asked.load(Ordering::SeqCst), 1);
             }
             let u = user(Some(ElicitationAction::Accept));
             let client = connect(&url, &u, true).await;
-            let (is_error, body) = call(&client, "mem_delete", json!({"identifier": "a.md"})).await;
+            let (is_error, body) = call(&client, "delete", json!({"identifier": "a.md"})).await;
             assert!(!is_error && body.starts_with("Deleted a.md"), "{body}");
             assert!(!exists("a.md"));
             // A folder asks too; without recursive the tool refuses it, so it does not ask.
-            let (is_error, _) = call(&client, "mem_delete", json!({"path": "d"})).await;
+            let (is_error, _) = call(&client, "delete", json!({"path": "d"})).await;
             assert!(is_error && exists("d/x.md"));
             assert_eq!(u.asked.load(Ordering::SeqCst), 1);
-            let (is_error, _) = call(&client, "mem_delete", json!({"path": "d", "recursive": true})).await;
+            let (is_error, _) = call(&client, "delete", json!({"path": "d", "recursive": true})).await;
             assert!(!is_error && !exists("d/x.md"));
             assert_eq!(u.asked.load(Ordering::SeqCst), 2);
             // Reads, writes and moves never ask.
             let before = u.asked.load(Ordering::SeqCst);
-            assert!(!call(&client, "mem_read", json!({"identifier": "b.md"})).await.0);
-            assert!(!call(&client, "mem_move", json!({"identifier": "b.md", "destination": "e/b.md"})).await.0);
-            assert!(!call(&client, "mem_write", json!({"identifier": "f.md", "content": "# F\n"})).await.0);
+            assert!(!call(&client, "read", json!({"identifier": "b.md"})).await.0);
+            assert!(!call(&client, "move", json!({"identifier": "b.md", "destination": "e/b.md"})).await.0);
+            assert!(!call(&client, "write", json!({"identifier": "f.md", "content": "# F\n"})).await.0);
             assert_eq!(u.asked.load(Ordering::SeqCst), before);
             // A client without elicitation, on either lifecycle, deletes as before.
             for modern in [true, false] {
                 let u = user(None);
                 let client = connect(&url, &u, modern).await;
                 let note = if modern { "c.md" } else { "f.md" };
-                let (is_error, body) = call(&client, "mem_delete", json!({"identifier": note})).await;
+                let (is_error, body) = call(&client, "delete", json!({"identifier": note})).await;
                 assert!(!is_error && !exists(note), "{body}");
             }
             // A legacy session that declares elicitation cannot take input_required: it deletes as before.
             let u = user(Some(ElicitationAction::Decline));
             let client = connect(&url, &u, false).await;
             assert_eq!(client.peer_info().unwrap().protocol_version, ProtocolVersion::V_2025_11_25);
-            let (is_error, body) = call(&client, "mem_delete", json!({"identifier": "e/b.md"})).await;
+            let (is_error, body) = call(&client, "delete", json!({"identifier": "e/b.md"})).await;
             assert!(!is_error && !exists("e/b.md"), "{body}");
             assert_eq!(u.asked.load(Ordering::SeqCst), 0);
         }

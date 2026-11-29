@@ -23,7 +23,7 @@ Muninn is one process with three parts: a folder of Markdown notes, an SQLite in
 | `store.rs` | The SQLite schema, the folder scan, indexing a file, chunking, and every query the tools need. |
 | `embed.rs` | The client for the embedding server, the background backfill, and the in-memory vector set. |
 | `search.rs` | Query parsing, filters, the text and meaning searches, and their fusion. |
-| `vault.rs` | Changing note text: composing frontmatter, the `mem_edit` commands, slicing a read, atomic writes. |
+| `vault.rs` | Changing note text: composing frontmatter, the `edit` commands, slicing a read, atomic writes. |
 | `mcp.rs` | The twelve tools, argument checking, path safety and read-only mode. |
 | `main.rs` | Configuration from the environment, the HTTP server, and the `index`, `healthcheck` and `version` commands. |
 
@@ -111,13 +111,13 @@ Vectors that no chunk uses any more are pruned.
 
 So an edit made by an editor, `git pull` or a sync tool reaches search within one scan. Hidden files and folders, and symlinks, are never read.
 
-**A write through a tool indexes the file it changed straight away.** A search right after `mem_write` already sees the note's text.
+**A write through a tool indexes the file it changed straight away.** A search right after `write` already sees the note's text.
 
 **Embedding runs apart from writes.** A background loop sends every chunk without a vector to the embedding server, `EMBED_BATCH` chunks per request. Until a passage has its vector, it can be found by text and not yet by meaning. Search reads vectors from a copy kept in memory, which is rebuilt after new vectors arrive.
 
 ## Search
 
-`mem_search` has five modes:
+`search` has five modes:
 
 | Mode | How it ranks |
 |---|---|
@@ -141,18 +141,18 @@ The same machinery searches observations (`items: ["observation"]`) and relation
 
 **Every write is atomic.** The new text goes to a temporary file in the same folder, which is then renamed over the note. A reader, `git` or a sync tool never sees half a file. Each write's temporary file has a unique name, so two writes to one note cannot interfere.
 
-**Concurrent edits are guarded by checksums.** `mem_read` returns the note's checksum. `mem_write`, `mem_edit`, `mem_move` and `mem_delete` accept it as `expected_checksum` and refuse to act if the file has changed since. Without it, the last write wins.
+**Concurrent edits are guarded by checksums.** `read` returns the note's checksum. `write`, `edit`, `move` and `delete` accept it as `expected_checksum` and refuse to act if the file has changed since. Without it, the last write wins.
 
-**`mem_write` composes the frontmatter in a fixed order:** `title`, `type`, `permalink` and `tags` first, then any other fields given. A new note's permalink comes from its path.
+**`write` composes the frontmatter in a fixed order:** `title`, `type`, `permalink` and `tags` first, then any other fields given. A new note's permalink comes from its path.
 
-**Repeats are pointed out.** With embeddings, `mem_write` and `mem_edit` compare each observation a write added (up to five, of 30 characters or more) with the ones already saved, in two steps:
+**Repeats are pointed out.** With embeddings, `write` and `edit` compare each observation a write added (up to five, of 30 characters or more) with the ones already saved, in two steps:
 
 1. The stored vectors shortlist up to three candidates each (cosine 0.72 or more). Those vectors include the note title, which pulls repeats in different notes apart, so they only shortlist.
 2. The added observation and each candidate are compared on their own text, without the title. 0.85 or more is a repeat, unless the two hold different numbers.
 
 On a real base, known repeats scored 0.86 to 0.97 on the second step and related facts up to 0.84. The vectors of the text without the title are cached under `<model>:bare`. The check costs one or a few embedding calls, about a second on a CPU when the embedding server is idle. It gets at most 3 seconds and never blocks the write: when the server is busy or fails, the result has no list.
 
-**`mem_move` keeps the permalink**, so links by permalink survive a move, and so do links by title.
+**`move` keeps the permalink**, so links by permalink survive a move, and so do links by title.
 
 **SQLite keeps temporary data in memory** (`temp_store=MEMORY`), so it works on a read-only root filesystem.
 

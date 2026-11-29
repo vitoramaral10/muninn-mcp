@@ -32,7 +32,7 @@ features:
     linkText: How search ranks
   - icon: 🕸️
     title: A knowledge graph from plain lists
-    details: "<code>- [decision] Use Postgres</code> is an observation, <code>- depends_on [[Auth]]</code> is a relation. mem_context walks the graph both ways."
+    details: "<code>- [decision] Use Postgres</code> is an observation, <code>- depends_on [[Auth]]</code> is a relation. <code>context</code> walks the graph both ways."
     link: /architecture#the-note-format
     linkText: The note format
   - icon: 🪶
@@ -61,7 +61,7 @@ features:
 
 ```text
 you   ▸ How strong should the coffee be?
-model ▸ mem_search
+model ▸ search
         { "query": "how strong should
           the coffee be?" }
       → food/coffee-brewing.md §Method
@@ -120,22 +120,22 @@ claude mcp add --transport http muninn http://127.0.0.1:8000/mcp
 
 | Tool | Does |
 |---|---|
-| `mem_search` | Hybrid, text, semantic, title or permalink search |
-| `mem_read` | A note whole, by section, lines or token budget |
-| `mem_write` | Create or replace, guarded by checksum |
-| `mem_edit` | Append, find and replace, edit a section |
-| `mem_context` | Follow relations through the graph |
-| `mem_move`, `mem_delete` | A note or a whole folder |
+| `search` | Hybrid, text, semantic, title or permalink search |
+| `read` | A note whole, by section, lines or token budget |
+| `write` | Create or replace, guarded by checksum |
+| `edit` | Append, find and replace, edit a section |
+| `context` | Follow relations through the graph |
+| `move`, `delete` | A note or a whole folder |
 
 </div>
 <div>
 
 | Tool | Does |
 |---|---|
-| `mem_list`, `mem_find` | Browse a folder or find files |
-| `mem_project` | The project and what changed recently |
-| `mem_schema` | Validate and infer frontmatter schemas |
-| `mem_man` | The manual, served by the server |
+| `list`, `find` | Browse a folder or find files |
+| `project` | The project and what changed recently |
+| `schema` | Validate and infer frontmatter schemas |
+| `man` | The manual, served by the server |
 
 Every parameter is in the [tool reference](/tools).
 

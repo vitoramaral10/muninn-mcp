@@ -42,7 +42,7 @@ claude mcp add --transport http muninn http://127.0.0.1:8000/mcp
 
 :::
 
-Any client that speaks streamable HTTP connects the same way. Ask the assistant to list its tools: it should see twelve, from `mem_search` to `mem_man`.
+Any client that speaks streamable HTTP connects the same way. Ask the assistant to list its tools: it should see twelve, from `search` to `man`.
 
 ## 3. Write and find a note
 
@@ -50,7 +50,7 @@ Ask the assistant to remember something:
 
 > Remember that we brew coffee at 1:16 by weight, and that pour-over beats the French press for us.
 
-It calls `mem_write` and a file like this appears in `./notes`:
+It calls `write` and a file like this appears in `./notes`:
 
 ```markdown
 ---
@@ -64,7 +64,7 @@ tags: [coffee]
 - [method] Pour-over gives a cleaner cup than the French press
 ```
 
-In a new conversation, ask *"how strong do we make coffee?"* and it finds the note with `mem_search`. You can also edit the file by hand: Muninn picks up the change within about 15 seconds.
+In a new conversation, ask *"how strong do we make coffee?"* and it finds the note with `search`. You can also edit the file by hand: Muninn picks up the change within about 15 seconds.
 
 ## 4. Add search by meaning
 
@@ -76,7 +76,7 @@ cp docker-compose.example.yml docker-compose.yml
 docker compose up -d
 ```
 
-With embeddings, `mem_search` defaults to hybrid search, which fuses text and meaning. More in [Running Muninn](/operations#the-embedding-server).
+With embeddings, `search` defaults to hybrid search, which fuses text and meaning. More in [Running Muninn](/operations#the-embedding-server).
 
 ## Next steps
 

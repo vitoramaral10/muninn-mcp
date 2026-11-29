@@ -1,4 +1,4 @@
-//! Text operations on notes: composing frontmatter, the mem_edit commands,
+//! Text operations on notes: composing frontmatter, the `edit` commands,
 //! slicing a read, and writing files so a reader never sees half of one.
 
 use std::path::Path;

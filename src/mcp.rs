@@ -1,12 +1,13 @@
 //! The MCP tools: the surface clients call, one tool per verb (`search`, `read`, `write`...).
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use base64::Engine;
 use rmcp::handler::server::{router::tool::ToolRouter, tool::IntoCallToolResult, wrapper::Parameters};
 use rmcp::model::*;
-use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
+use rmcp::service::RequestContext;
+use rmcp::{ErrorData, RoleServer, ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -14,7 +15,9 @@ use serde_json::{Map, Value, json};
 use crate::embed::{self, Embedder, Vectors};
 use crate::note;
 use crate::search::{self, Hit, Mode, Scope};
+use crate::skills::{Embedded, Skills};
 use crate::store::{self, NoteRow, ObsRow, RelRow, Store, checksum, now};
+use crate::tasks::Tasks;
 use crate::vault::{self, Edit};
 
 pub struct Ctx {
@@ -1832,8 +1835,26 @@ impl Server {
     }
 }
 
-/// How long a client may cache what changes only with a release: discovery and the tool list.
+/// How long a client may cache what changes only with a release: discovery, the tool list and the skills.
 const STATIC_TTL_MS: u64 = 3_600_000;
+
+/// The how-to guides served as skills, from `src/skills/<name>/SKILL.md`.
+static SKILLS: LazyLock<Skills> = LazyLock::new(|| {
+    macro_rules! skill {
+        ($path:literal) => {
+            Embedded { path: $path, files: &[("SKILL.md", include_bytes!(concat!("skills/", $path, "/SKILL.md")) as &[u8])] }
+        };
+    }
+    Skills::new(&[skill!("recall-notes"), skill!("save-notes")]).expect("the built-in skills are valid (a test builds them)")
+});
+
+/// One per process: every session's handler shares it, so a taskId holds across connections.
+static TASKS: LazyLock<Tasks> = LazyLock::new(Tasks::new);
+
+/// Whether the session speaks 2026-07-28, which knows the cache hints.
+fn modern(context: &RequestContext<RoleServer>) -> bool {
+    context.protocol_version().is_some_and(|v| v.as_str() >= ProtocolVersion::V_2026_07_28.as_str())
+}
 
 /// The key of the confirmation in the MRTR inputRequests.
 const CONFIRM: &str = "confirmar";
@@ -1859,10 +1880,9 @@ fn confirm_message(name: &str, args: Option<&JsonObject>) -> Option<String> {
 /// older than 2026-07-28, where input_required would reach it as a protocol error. There the
 /// destructiveHint is what makes the host ask.
 fn confirmation(request: &CallToolRequestParams, context: &rmcp::service::RequestContext<rmcp::RoleServer>) -> Option<CallToolResponse> {
-    let modern = context.protocol_version().is_some_and(|v| v.as_str() >= ProtocolVersion::V_2026_07_28.as_str());
     // elicitation {} with no mode counts as form (spec compatibility).
     let form = context.client_capabilities().and_then(|c| c.elicitation).is_some_and(|e| e.form.is_some() || e.url.is_none());
-    if !(modern && form) {
+    if !(modern(context) && form) {
         return None;
     }
     let message = confirm_message(&request.name, request.arguments.as_ref())?;
@@ -1885,12 +1905,14 @@ fn confirmation(request: &CallToolRequestParams, context: &rmcp::service::Reques
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        let capabilities = ServerCapabilities::builder().enable_tools().enable_resources().enable_tasks().enable_skills().build();
+        ServerConfig::new(capabilities)
             .with_server_info(Implementation::new("muninn-mcp", env!("CARGO_PKG_VERSION")).with_title("Muninn"))
             .with_instructions(
                 "A Markdown knowledge base: notes with frontmatter, observations ('- [category] fact #tag') \
                  and relations ('- relation_type [[Other Note]]'). Search with `search` (hybrid by default), read with `read`, \
-                 follow links with `context`, and write with `write` and `edit`. This server holds one project, so `project` may be omitted.",
+                 follow links with `context`, and write with `write` and `edit`. This server holds one project, so `project` may be omitted. \
+                 Guides for recalling and saving knowledge are the skill:// resources.",
             )
     }
 
@@ -1908,12 +1930,62 @@ impl ServerHandler for Server {
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
         // Peers before 2026-07-28 do not know the hints.
-        let hints = context.protocol_version().is_some_and(|v| v.as_str() >= ProtocolVersion::V_2026_07_28.as_str());
         let mut result = ListToolsResult::with_all_items(self.tool_router.list_all());
-        if hints {
+        if modern(&context) {
             result = result.with_ttl_ms(STATIC_TTL_MS).with_cache_scope(CacheScope::Public);
         }
         Ok(result)
+    }
+
+    /// The skills are built into the binary: the same for every caller.
+    async fn list_skills(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListSkillsResult, ErrorData> {
+        Ok(SKILLS.list().with_ttl_ms(STATIC_TTL_MS).with_cache_scope(CacheScope::Public))
+    }
+
+    async fn get_skill(&self, request: GetSkillRequestParams, _context: RequestContext<RoleServer>) -> Result<GetSkillResult, ErrorData> {
+        Ok(SKILLS.get(&request.uri)?.with_ttl_ms(STATIC_TTL_MS).with_cache_scope(CacheScope::Public))
+    }
+
+    /// The only resources are the skill files; notes are read with `read`, not as resources.
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        let mut result = ListResourcesResult::with_all_items(SKILLS.resources());
+        if modern(&context) {
+            result = result.with_ttl_ms(STATIC_TTL_MS).with_cache_scope(CacheScope::Public);
+        }
+        Ok(result)
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, ErrorData> {
+        let mut result =
+            SKILLS.read(&request.uri).ok_or_else(|| ErrorData::resource_not_found(format!("unknown resource: {}", request.uri), None))?;
+        if modern(&context) {
+            result = result.with_ttl_ms(STATIC_TTL_MS).with_cache_scope(CacheScope::Public);
+        }
+        Ok(result.into())
+    }
+
+    async fn get_task(&self, params: GetTaskParams, _context: RequestContext<RoleServer>) -> Result<GetTaskResult, ErrorData> {
+        TASKS.get(params)
+    }
+
+    async fn update_task(&self, params: UpdateTaskParams, _context: RequestContext<RoleServer>) -> Result<(), ErrorData> {
+        TASKS.update(params)
+    }
+
+    async fn cancel_task(&self, params: CancelTaskParams, _context: RequestContext<RoleServer>) -> Result<(), ErrorData> {
+        TASKS.cancel(params)
     }
 
     /// The router's dispatch, plus one log line per call: what was used, how long it took, how much came back.
@@ -1988,6 +2060,40 @@ mod tests {
             assert!(a.destructive_hint.is_some() && a.idempotent_hint.is_some() && a.open_world_hint.is_some(), "{}: missing hint", t.name);
             assert_eq!(ro, !WRITE_TOOLS.contains(&t.name.as_ref()), "{}: read_only_hint disagrees with WRITE_TOOLS", t.name);
         }
+    }
+
+    #[test]
+    fn the_skills_build_and_name_only_real_tools_and_parameters() {
+        // A skill that drifts from the tools teaches the model calls that fail: every `word` in code
+        // style must be a tool, a parameter or a parameter value, or part of the note format.
+        fn strings(v: &Value, out: &mut HashSet<String>) {
+            match v {
+                Value::String(s) => drop(out.insert(s.clone())),
+                Value::Array(a) => a.iter().for_each(|x| strings(x, out)),
+                Value::Object(o) => o.iter().for_each(|(k, x)| {
+                    out.insert(k.clone());
+                    strings(x, out)
+                }),
+                _ => {}
+            }
+        }
+        let mut known: HashSet<String> = ["type", "links_to", "decision", "fact", "pitfall", "person", "meeting"].map(String::from).into();
+        for t in Server::tool_router().list_all() {
+            known.insert(t.name.to_string());
+            strings(&Value::Object((*t.input_schema).clone()), &mut known);
+        }
+        let mut unknown = vec![];
+        for s in &SKILLS.list().skills {
+            let read = serde_json::to_value(SKILLS.read(&s.uri).unwrap()).unwrap();
+            let text = read["contents"][0]["text"].as_str().unwrap().to_string();
+            for code in text.split('`').skip(1).step_by(2) {
+                let word = !code.is_empty() && code.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+                if word && !known.contains(code) {
+                    unknown.push(format!("{}: {code}", s.name()));
+                }
+            }
+        }
+        assert_eq!(unknown, Vec::<String>::new());
     }
 
     #[test]
@@ -2089,12 +2195,17 @@ mod tests {
         struct User {
             answer: Option<ElicitationAction>,
             asked: Arc<AtomicUsize>,
+            /// Declares the tasks extension.
+            tasks: bool,
         }
 
         impl rmcp::ClientHandler for User {
             fn get_info(&self) -> ClientConfig {
                 // What the gateway forwards: the form mode, spelled out.
-                let caps = if self.answer.is_some() { json!({"elicitation": {"form": {}}}) } else { json!({}) };
+                let mut caps = if self.answer.is_some() { json!({"elicitation": {"form": {}}}) } else { json!({}) };
+                if self.tasks {
+                    caps["extensions"] = json!({"io.modelcontextprotocol/tasks": {}});
+                }
                 ClientConfig::new(serde_json::from_value(caps).unwrap(), Implementation::new("teste", "1"))
             }
 
@@ -2141,7 +2252,38 @@ mod tests {
         }
 
         fn user(answer: Option<ElicitationAction>) -> User {
-            User { answer, asked: Arc::new(AtomicUsize::new(0)) }
+            User { answer, asked: Arc::new(AtomicUsize::new(0)), tasks: false }
+        }
+
+        #[tokio::test]
+        async fn skills_are_served_with_their_digests_and_tasks_are_declared() {
+            let (_dir, url) = serve(&[]).await;
+            let client = connect(&url, &User { tasks: true, ..user(None) }, true).await;
+            let caps = &client.peer_info().unwrap().capabilities;
+            assert!(caps.supports_skills() && caps.supports_tasks() && caps.resources.is_some());
+            let skills = client.list_skills(None).await.unwrap();
+            assert_eq!((skills.ttl_ms, skills.cache_scope), (Some(STATIC_TTL_MS), Some(CacheScope::Public)));
+            assert_eq!(skills.skills.iter().map(|s| s.name()).collect::<Vec<_>>(), ["recall-notes", "save-notes"]);
+            for s in &skills.skills {
+                let SkillResources::Files(files) = &s.resources else { panic!("{} lists no files", s.uri) };
+                for f in files {
+                    let read = client.read_resource(ReadResourceRequestParams::new(&f.uri)).await.unwrap();
+                    assert_eq!((read.ttl_ms, read.cache_scope), (Some(STATIC_TTL_MS), Some(CacheScope::Public)));
+                    let ResourceContents::TextResourceContents { text, .. } = &read.contents[0] else { panic!("{} is not text", f.uri) };
+                    f.verify(text.as_bytes()).unwrap();
+                }
+                assert_eq!(client.get_skill(GetSkillRequestParams::new(&s.uri)).await.unwrap().skill.uri, s.uri);
+            }
+            let listed = client.list_resources(None).await.unwrap();
+            assert_eq!(
+                listed.resources.iter().map(|r| r.uri.as_str()).collect::<Vec<_>>(),
+                skills.skills.iter().map(|s| s.uri.as_str()).collect::<Vec<_>>()
+            );
+            assert!(client.get_skill(GetSkillRequestParams::new("skill://nothing/SKILL.md")).await.is_err());
+            assert!(client.read_resource(ReadResourceRequestParams::new("memory://main/a")).await.is_err());
+            // No tool runs as a task yet: an id is never known.
+            let e = client.get_task(GetTaskParams::new("no-such-task")).await.unwrap_err().to_string();
+            assert!(e.contains("-32602") || e.contains("nknown task"), "{e}");
         }
 
         #[tokio::test]

@@ -11,6 +11,13 @@ and versions follow [Semantic Versioning](https://semver.org).
   without elicitation, and older protocol versions, work as before.
 - `server/discover` and `tools/list` say they may be cached for an hour by anyone (`ttlMs`, `cacheScope: public`);
   the server's title is `Muninn`.
+- MCP skills (`io.modelcontextprotocol/skills`): two guides built into the binary and served as
+  `skill://` resources: `recall-notes` (search and read before assuming) and `save-notes` (record
+  knowledge without duplicates or lost edits). Listed in `skills/list` and `resources/list`, public
+  for an hour.
+- MCP tasks (`io.modelcontextprotocol/tasks`): the extension is declared and `tasks/get`,
+  `tasks/update` and `tasks/cancel` are served, ready for a long tool. No tool runs as a task yet:
+  they all answer well within a client's timeout.
 
 ### Changed
 - **BREAKING**: the tools lose the `mem_` prefix and are named by what they do: `search`, `read`,

@@ -852,6 +852,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "env_logger",
+ "futures",
  "log",
  "reqwest",
  "rmcp",

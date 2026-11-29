@@ -6,7 +6,9 @@ mod embed;
 mod mcp;
 mod note;
 mod search;
+mod skills;
 mod store;
+mod tasks;
 mod vault;
 
 use std::net::SocketAddr;

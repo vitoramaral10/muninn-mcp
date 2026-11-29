@@ -166,3 +166,5 @@ Long-term memory is the Muninn MCP server, project `main`.
 ```
 
 `man` serves the manual from the server, so an assistant that is unsure can read it without these docs.
+
+Clients that support MCP skills also get two guides from the server, `recall-notes` and `save-notes`, with the same advice as this page.

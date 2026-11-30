@@ -9,6 +9,9 @@ and versions follow [Semantic Versioning](https://semver.org).
 - MCP 2026-07-28: a client that can ask its user (form elicitation) is asked to confirm, through
   `input_required`, before `delete` removes a note or a folder; a refusal deletes nothing. Clients
   without elicitation, and older protocol versions, work as before.
+  The answer counts only with the `requestState` the server sealed for that question (HMAC, 10
+  minutes): an accept sent without being asked, carried to another note or expired makes the
+  server ask again, and a malformed answer is an invalid_params error.
 - `server/discover` and `tools/list` say they may be cached for an hour by anyone (`ttlMs`, `cacheScope: public`);
   the server's title is `Muninn`.
 - MCP skills (`io.modelcontextprotocol/skills`): two guides built into the binary and served as

@@ -2,6 +2,7 @@
 //! source of truth; the SQLite index next to them is rebuilt from the folder
 //! and kept in step by a periodic scan.
 
+mod confirm;
 mod embed;
 mod mcp;
 mod note;

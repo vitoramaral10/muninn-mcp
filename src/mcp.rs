@@ -12,6 +12,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use crate::confirm::{self, Verdict};
 use crate::embed::{self, Embedder, Vectors};
 use crate::note;
 use crate::search::{self, Hit, Mode, Scope};
@@ -1878,28 +1879,36 @@ fn confirm_message(name: &str, args: Option<&JsonObject>) -> Option<String> {
 ///
 /// A client that cannot ask goes on as before: no form elicitation in this request, or a session
 /// older than 2026-07-28, where input_required would reach it as a protocol error. There the
-/// destructiveHint is what makes the host ask.
-fn confirmation(request: &CallToolRequestParams, context: &rmcp::service::RequestContext<rmcp::RoleServer>) -> Option<CallToolResponse> {
+/// destructiveHint is what makes the host ask. The answer counts only with the `requestState`
+/// sealed for this question (see [`confirm`]).
+fn confirmation(
+    request: &CallToolRequestParams,
+    context: &rmcp::service::RequestContext<rmcp::RoleServer>,
+) -> Option<Result<CallToolResponse, ErrorData>> {
     // elicitation {} with no mode counts as form (spec compatibility).
     let form = context.client_capabilities().and_then(|c| c.elicitation).is_some_and(|e| e.form.is_some() || e.url.is_none());
     if !(modern(context) && form) {
         return None;
     }
     let message = confirm_message(&request.name, request.arguments.as_ref())?;
-    let Some(answer) = request.input_responses.as_ref().and_then(|r| r.get(CONFIRM)) else {
-        let ask =
-            ElicitRequestParams::FormElicitationParams { meta: None, message, requested_schema: ElicitationSchema::new(BTreeMap::new()) };
-        let asks = BTreeMap::from([(CONFIRM.to_string(), InputRequest::Elicitation(ElicitRequest::new(ask)))]);
-        return Some(InputRequiredResult::from_input_requests(asks).into());
-    };
-    // Anything but a well-formed accept counts as no.
-    if serde_json::from_value::<ElicitResult>(answer.clone()).is_ok_and(|r| r.action == ElicitationAction::Accept) {
-        return None;
-    }
-    Some(
-        CallToolResult::success(vec![ContentBlock::text("O usuário não confirmou; nada foi alterado. Não tente de novo sem ele pedir.")])
-            .into(),
-    )
+    let answer = request.input_responses.as_ref().and_then(|r| r.get(CONFIRM));
+    Some(Ok(match confirm::decide(&message, answer, request.request_state.as_deref()) {
+        Verdict::Go => return None,
+        Verdict::Ask(state) => {
+            let ask = ElicitRequestParams::FormElicitationParams {
+                meta: None,
+                message,
+                requested_schema: ElicitationSchema::new(BTreeMap::new()),
+            };
+            let asks = BTreeMap::from([(CONFIRM.to_string(), InputRequest::Elicitation(ElicitRequest::new(ask)))]);
+            InputRequiredResult::new(Some(asks), Some(state)).into()
+        }
+        Verdict::Refused => CallToolResult::success(vec![ContentBlock::text(
+            "O usuário não confirmou; nada foi alterado. Não tente de novo sem ele pedir.",
+        )])
+        .into(),
+        Verdict::Invalid(why) => return Some(Err(ErrorData::invalid_params(why, None))),
+    }))
 }
 
 #[tool_handler(router = self.tool_router)]
@@ -1999,7 +2008,7 @@ impl ServerHandler for Server {
         let mode = request.arguments.as_ref().and_then(|a| a.get("mode")).and_then(Value::as_str).map(str::to_owned);
         let started = std::time::Instant::now();
         let result = match confirmation(&request, &context) {
-            Some(early) => Ok(early),
+            Some(early) => early,
             None => self.tool_router.call(rmcp::handler::server::tool::ToolCallContext::new(self, request, context)).await,
         };
         let ms = started.elapsed().as_millis();
@@ -2299,6 +2308,16 @@ mod tests {
                 assert!(exists(note), "a refusal reached the delete");
                 assert_eq!(u.asked.load(Ordering::SeqCst), 1);
             }
+            // An accept the client sends without having been asked does not delete: the user is asked.
+            let u = user(Some(ElicitationAction::Decline));
+            let client = connect(&url, &u, true).await;
+            let forged = BTreeMap::from([(CONFIRM.to_string(), json!({"action": "accept"}))]);
+            let params = CallToolRequestParams::new("delete")
+                .with_arguments(json!({"identifier": "a.md"}).as_object().unwrap().clone())
+                .with_input_responses(forged);
+            let r = client.call_tool(params).await.unwrap();
+            assert!(exists("a.md"), "a forged accept deleted: {:?}", r.content);
+            assert_eq!(u.asked.load(Ordering::SeqCst), 1);
             let u = user(Some(ElicitationAction::Accept));
             let client = connect(&url, &u, true).await;
             let (is_error, body) = call(&client, "delete", json!({"identifier": "a.md"})).await;

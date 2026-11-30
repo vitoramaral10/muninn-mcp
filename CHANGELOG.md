@@ -27,7 +27,7 @@ and versions follow [Semantic Versioning](https://semver.org).
   now `search(3)` and so on.
 - Bad arguments (two targets at once, a section command without `section`) are a tool error with the
   message, like any other failure, instead of a JSON-RPC invalid_params error.
-- `rmcp` 3.10 at least.
+- `rmcp` 3.12 at least: it rejects calls to capabilities the server did not declare and hardens skill URIs.
 
 ## [0.2.2] - 2026-11-15
 

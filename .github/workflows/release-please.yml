@@ -1,0 +1,32 @@
+name: release-please
+
+# Keeps one release pull request open on main, with the next version and the
+# CHANGELOG built from the commits (feat:, fix:). Merging it creates the tag
+# vX.Y.Z and the GitHub release. The server image is built from that tag.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    steps:
+      # The tag must be vX.Y.Z, so release-please-config.json sets
+      # include-component-in-tag to false.
+      - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4.4.1
+        id: rp
+
+      # A PR opened with GITHUB_TOKEN gets no pull_request run, so run ci on its
+      # branch by dispatch (the one event GITHUB_TOKEN may start).
+      - name: Run ci on the release PR
+        # `pr` is empty on the run that cuts a release; fromJSON('') fails the job.
+        if: steps.rp.outputs.prs_created == 'true' && steps.rp.outputs.pr != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ fromJSON(steps.rp.outputs.pr || '{}').headBranchName }}
+        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"

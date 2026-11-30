@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-30
+
 ### Added
 - MCP 2026-07-28: a client that can ask its user (form elicitation) is asked to confirm, through
   `input_required`, before `delete` removes a note or a folder; a refusal deletes nothing. Clients
@@ -86,7 +88,8 @@ and versions follow [Semantic Versioning](https://semver.org).
 - Paths from clients cannot leave the notes folder through `..`, hidden segments or symlinks.
 - Atomic writes, each with its own temporary file.
 
-[Unreleased]: https://github.com/vitoramaral10/muninn-mcp/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/vitoramaral10/muninn-mcp/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/vitoramaral10/muninn-mcp/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/vitoramaral10/muninn-mcp/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/vitoramaral10/muninn-mcp/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/vitoramaral10/muninn-mcp/compare/v0.1.0...v0.2.0

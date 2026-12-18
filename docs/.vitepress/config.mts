@@ -6,7 +6,7 @@ export default defineConfig({
   title: 'Muninn',
   description: 'Long-term memory for AI assistants, kept as plain Markdown files. An MCP server in one static Rust binary.',
   // Served from GitHub Pages under the repository's name.
-  base: '/muninn-mcp/',
+  base: '/',
   cleanUrls: true,
   lastUpdated: true,
   markdown: {
@@ -23,7 +23,7 @@ export default defineConfig({
     },
   },
   head: [
-    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/muninn-mcp/logo.svg' }],
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/logo.svg' }],
     ['meta', { name: 'theme-color', content: '#6d7bff' }],
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { property: 'og:title', content: 'Muninn: long-term memory for AI assistants' }],

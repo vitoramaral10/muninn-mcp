@@ -50,8 +50,15 @@ pub fn with_frontmatter(text: &str, fm: &Mapping) -> Result<String> {
     Ok(format!("---\n{yaml}---\n{body}"))
 }
 
-pub fn frontmatter_of(text: &str) -> Mapping {
-    note::parse_frontmatter(note::split_frontmatter(text).0)
+/// The frontmatter mapping, empty when there is no block. A block that is not YAML is an error:
+/// reading it as empty would make the next write drop it.
+pub fn frontmatter_of(text: &str) -> Result<Mapping> {
+    match note::split_frontmatter(text).0 {
+        None => Ok(Mapping::new()),
+        Some(yaml) => serde_yaml_ng::from_str::<Mapping>(yaml).context(
+            "the frontmatter is not valid YAML, so nothing was changed; fix the block first (on an existing note, with `edit` find_replace)",
+        ),
+    }
 }
 
 fn key(k: &str) -> serde_yaml_ng::Value {
@@ -68,8 +75,8 @@ pub fn compose_new(
     tags: &[String],
     metadata: Option<&serde_json::Map<String, Value>>,
 ) -> Result<String> {
-    let (yaml, body, _) = note::split_frontmatter(content);
-    let given = note::parse_frontmatter(yaml);
+    let given = frontmatter_of(content)?;
+    let (_, body, _) = note::split_frontmatter(content);
     let mut fm = Mapping::new();
     fm.insert(key("title"), given.get("title").cloned().unwrap_or_else(|| key(title)));
     fm.insert(key("type"), given.get("type").cloned().unwrap_or_else(|| key(note_type)));
@@ -313,6 +320,15 @@ mod tests {
     fn new_note_frontmatter() {
         let t = compose_new("---\ntags: [a]\nstatus: x\n---\nbody\n", "T", "note", "main/t", &["b".into()], None).unwrap();
         assert_eq!(t, "---\ntitle: T\ntype: note\npermalink: main/t\ntags:\n- a\n- b\nstatus: x\n---\n\nbody\n");
+    }
+
+    #[test]
+    fn new_note_refuses_broken_frontmatter_and_keeps_numeric_tags() {
+        assert!(compose_new("---\ntitle: a: b\n---\nx\n", "T", "note", "main/t", &[], None).is_err());
+        assert!(compose_new("---\n---\nx\n", "T", "note", "main/t", &[], None).is_ok());
+        assert!(compose_new("---\n# nada\n---\nx\n", "T", "note", "main/t", &[], None).is_ok());
+        let t = compose_new("---\ntags: [2026, a]\n---\nx\n", "T", "note", "main/t", &[], None).unwrap();
+        assert!(t.contains("- '2026'") && t.contains("- a"), "{t}");
     }
 
     #[test]

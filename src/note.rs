@@ -65,8 +65,8 @@ pub fn parse_frontmatter(yaml: Option<&str>) -> Mapping {
     yaml.and_then(|y| serde_yaml_ng::from_str::<Mapping>(y).ok()).unwrap_or_default()
 }
 
-pub fn fm_str(fm: &Mapping, key: &str) -> Option<String> {
-    match fm.get(key)? {
+fn scalar(v: &serde_yaml_ng::Value) -> Option<String> {
+    match v {
         serde_yaml_ng::Value::String(s) => Some(s.clone()),
         serde_yaml_ng::Value::Number(n) => Some(n.to_string()),
         serde_yaml_ng::Value::Bool(b) => Some(b.to_string()),
@@ -74,11 +74,15 @@ pub fn fm_str(fm: &Mapping, key: &str) -> Option<String> {
     }
 }
 
+pub fn fm_str(fm: &Mapping, key: &str) -> Option<String> {
+    scalar(fm.get(key)?)
+}
+
 pub fn fm_tags(fm: &Mapping) -> Vec<String> {
     match fm.get("tags") {
-        Some(serde_yaml_ng::Value::Sequence(s)) => s.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
-        Some(serde_yaml_ng::Value::String(s)) => split_tags(s),
-        _ => vec![],
+        Some(serde_yaml_ng::Value::Sequence(s)) => s.iter().filter_map(scalar).collect(),
+        Some(v) => scalar(v).map(|s| split_tags(&s)).unwrap_or_default(),
+        None => vec![],
     }
 }
 
@@ -421,6 +425,13 @@ mod tests {
     const NOTE: &str = "---\ntitle: 'Nomes: convenção'\ntype: note\npermalink: main/conv/nomes\ntags:\n- a\n- b\n---\n\n# Nomes\n\n\
 - [critério] Curto e pronunciável #nome\n  em português (dito em 2026)\n- [ ] tarefa\n- [00:01] fala\n- part_of [[Convenções pessoais]]\n\
 - relates_to [[Farmann]] (precedente)\nVer [[Outra nota|rótulo]] e `[[não é link]]`.\n```\n- [fato] dentro de código\n```\n- solto com #tag\n";
+
+    #[test]
+    fn numeric_tags_are_kept() {
+        let fm = |y: &str| parse_frontmatter(Some(y));
+        assert_eq!(fm_tags(&fm("tags: [2026, a]")), ["2026", "a"]);
+        assert_eq!(fm_tags(&fm("tags: 2026")), ["2026"]);
+    }
 
     #[test]
     fn parses_frontmatter_observations_and_relations() {

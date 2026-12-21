@@ -48,6 +48,7 @@ services:
 | `EMBED_MODEL` | `bge-m3` | Model name sent to that server. It is also part of the vector cache's key. |
 | `EMBED_BATCH` | `8` | Chunks per embedding request. |
 | `MCP_HOST`, `MCP_PORT` | `0.0.0.0`, `8000` | Listen address. |
+| `MCP_ALLOWED_ORIGINS` | none | `,`-separated browser origins allowed on `/mcp` (e.g. `https://app.example.com,http://localhost:*`); a request with any other `Origin` gets a 403. Clients outside a browser send none and are not affected. |
 | `RUST_LOG` | `info` | Log level: `error`, `warn`, `info` or `debug`. |
 
 ## The embedding server

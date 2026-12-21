@@ -1002,6 +1002,7 @@ impl Server {
     )]
     async fn write(&self, Parameters(a): Parameters<WriteArgs>) -> R {
         self.check_project(&a.project)?;
+        let guard = self.store().write_lock();
         let store = self.store();
         let project = store.project.clone();
         let rel = match (&a.identifier, &a.title) {
@@ -1033,7 +1034,7 @@ impl Server {
             return fail(format!("{rel} does not exist, so it cannot match expected_checksum"));
         }
         let stem = rel.rsplit('/').next().unwrap_or(&rel).trim_end_matches(".md").to_string();
-        let given = vault::frontmatter_of(&a.content);
+        let given = vault::frontmatter_of(&a.content)?;
         let title = note::fm_str(&given, "title").or(a.title.clone()).unwrap_or(stem);
         let permalink = match &existing {
             Some(n) => n.permalink.clone(),
@@ -1041,7 +1042,14 @@ impl Server {
         };
         let tags = match &a.tags {
             Some(Value::String(s)) => note::split_tags(s),
-            Some(Value::Array(v)) => v.iter().filter_map(|t| t.as_str().map(|s| s.trim_start_matches('#').to_string())).collect(),
+            Some(Value::Array(v)) => v
+                .iter()
+                .filter_map(|t| match t {
+                    Value::Number(n) => Some(n.to_string()),
+                    _ => t.as_str().map(|s| s.trim_start_matches('#').to_string()),
+                })
+                .collect(),
+            Some(Value::Number(n)) => vec![n.to_string()],
             _ => vec![],
         };
         let note_type = a.note_type.clone().unwrap_or_else(|| "note".into());
@@ -1050,6 +1058,7 @@ impl Server {
         vault::write_atomic(&path, &composed)?;
         self.after_write(&rel)?;
         let n = store.require(&rel)?;
+        drop(guard);
         let similar = self.similar_within_budget(&n, &before).await;
         self.write_report(if existing.is_some() { "Updated" } else { "Created" }, &n, &similar, a.output_format)
     }
@@ -1203,6 +1212,7 @@ impl Server {
     )]
     async fn edit(&self, Parameters(a): Parameters<EditArgs>) -> R {
         self.check_project(&a.project)?;
+        let guard = self.store().write_lock();
         let n = self.store().require(&a.identifier)?;
         self.guard_checksum(&n, &a.expected_checksum)?;
         let raw = self.note_text(&n)?;
@@ -1244,7 +1254,7 @@ impl Server {
             }
         };
         if let Some(m) = &a.metadata {
-            let mut fm = vault::frontmatter_of(&edited);
+            let mut fm = vault::frontmatter_of(&edited)?;
             vault::merge_metadata(&mut fm, m);
             edited = vault::with_frontmatter(&edited, &fm)?;
         }
@@ -1252,6 +1262,7 @@ impl Server {
         vault::write_atomic(&self.store().abs(&n.path), &edited)?;
         self.after_write(&n.path)?;
         let n = self.store().require(&n.path)?;
+        drop(guard);
         let similar = self.similar_within_budget(&n, &before).await;
         self.write_report("Edited", &n, &similar, a.output_format)
     }
@@ -1264,6 +1275,7 @@ impl Server {
     async fn move_note(&self, Parameters(a): Parameters<MoveArgs>) -> R {
         self.check_project(&a.project)?;
         let store = self.store();
+        let _guard = store.write_lock();
         let dest_raw = a.destination.trim();
         let into_folder = dest_raw.ends_with('/');
         let dest = inside(store, dest_raw)?;
@@ -1315,6 +1327,7 @@ impl Server {
     async fn delete(&self, Parameters(a): Parameters<DeleteArgs>) -> R {
         self.check_project(&a.project)?;
         let store = self.store();
+        let _guard = store.write_lock();
         let what = match (&a.identifier, &a.path) {
             (Some(id), None) => {
                 let n = store.require(id)?;
@@ -2032,6 +2045,17 @@ impl ServerHandler for Server {
     }
 }
 
+/// The MCP endpoint's HTTP rules. A request whose `Origin` is not in `allowed_origins`
+/// (`,`-separated, e.g. `https://app.example.com,http://localhost:*`) gets a 403, so a web page
+/// cannot read or change the notes from the user's browser (DNS rebinding included); clients outside
+/// a browser send no `Origin` and pass. Any `Host` is accepted: clients reach this behind proxies.
+pub fn http_config(allowed_origins: &str) -> rmcp::transport::streamable_http_server::StreamableHttpServerConfig {
+    rmcp::transport::streamable_http_server::StreamableHttpServerConfig::default()
+        .disable_allowed_hosts()
+        .with_allowed_origins(allowed_origins.split(',').map(str::trim).filter(|o| !o.is_empty()))
+        .enforce_origin_validation()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2185,15 +2209,100 @@ mod tests {
         assert!(!worth_comparing("Next steps:"));
     }
 
+    fn server_with(files: &[(&str, &str)]) -> (tempfile::TempDir, Server) {
+        let (dir, store) = crate::store::tests::store_with(files);
+        let vectors = Arc::new(crate::embed::Vectors::default());
+        let ctx = Arc::new(Ctx { store: Arc::new(store), embedder: None, vectors, read_only: false, project_id: None, demoted: vec![] });
+        (dir, Server::new(ctx))
+    }
+
+    /// Runs `n` calls at once, released together; each returns whether it succeeded.
+    async fn together<F, Fut>(n: usize, call: F) -> Vec<bool>
+    where
+        F: Fn(usize) -> Fut,
+        Fut: std::future::Future<Output = bool> + Send + 'static,
+    {
+        let gate = Arc::new(tokio::sync::Barrier::new(n));
+        let tasks: Vec<_> = (0..n)
+            .map(|i| {
+                let (gate, fut) = (Arc::clone(&gate), call(i));
+                tokio::spawn(async move {
+                    gate.wait().await;
+                    fut.await
+                })
+            })
+            .collect();
+        let mut out = vec![];
+        for t in tasks {
+            out.push(t.await.unwrap());
+        }
+        out
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn simultaneous_writes_lose_nothing_and_a_checksum_admits_one() {
+        let (dir, server) = server_with(&[("a.md", "# A\n")]);
+        let file = dir.path().join("notes/a.md");
+        let appends = together(32, |i| {
+            let s = server.clone();
+            async move {
+                let a = json!({"identifier": "a.md", "command": "append", "content": format!("linha {i}")});
+                s.edit(Parameters(serde_json::from_value(a).unwrap())).await.is_ok()
+            }
+        })
+        .await;
+        assert!(appends.iter().all(|ok| *ok));
+        let text = std::fs::read_to_string(&file).unwrap();
+        for i in 0..32 {
+            assert!(text.lines().any(|l| l == format!("linha {i}")), "linha {i} was lost");
+        }
+        let sum = checksum(&std::fs::read(&file).unwrap());
+        let edits = together(8, |i| {
+            let s = server.clone();
+            let sum = sum.clone();
+            async move {
+                let a = json!({"identifier": "a.md", "command": "append", "content": format!("mesma {i}"), "expected_checksum": sum});
+                s.edit(Parameters(serde_json::from_value(a).unwrap())).await.is_ok()
+            }
+        })
+        .await;
+        assert_eq!(edits.iter().filter(|ok| **ok).count(), 1);
+        let creates = together(8, |i| {
+            let s = server.clone();
+            async move {
+                let a = json!({"identifier": "novo.md", "content": format!("# N\n\nv{i}\n")});
+                s.write(Parameters(serde_json::from_value(a).unwrap())).await.is_ok()
+            }
+        })
+        .await;
+        assert_eq!(creates.iter().filter(|ok| **ok).count(), 1);
+    }
+
+    #[tokio::test]
+    async fn broken_frontmatter_is_never_rewritten() {
+        let broken = "---\ntitle: a: b\n---\ncorpo\n";
+        let (dir, server) = server_with(&[("a.md", broken)]);
+        let file = dir.path().join("notes/a.md");
+        let edit = |v: Value| Parameters(serde_json::from_value::<EditArgs>(v).unwrap());
+        let r = server.edit(edit(json!({"identifier": "a.md", "command": "set_metadata", "metadata": {"k": "v"}}))).await;
+        assert!(r.is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
+        let r = server.edit(edit(json!({"identifier": "a.md", "command": "append", "content": "mais"}))).await;
+        assert!(r.is_ok());
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.starts_with("---\ntitle: a: b\n---\n") && text.contains("mais"), "{text}");
+        let r = server.write(Parameters(serde_json::from_value(json!({"identifier": "n.md", "content": broken})).unwrap())).await;
+        assert!(r.is_err());
+        assert!(!dir.path().join("notes/n.md").exists());
+    }
+
     /// The server as main serves it, on a free port, with a real rmcp client on the other end.
     mod end_to_end {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         use rmcp::service::{ClientLifecycleMode, ClientServiceExt, RequestContext, RunningService};
         use rmcp::transport::StreamableHttpClientTransport;
-        use rmcp::transport::streamable_http_server::{
-            StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
-        };
+        use rmcp::transport::streamable_http_server::{StreamableHttpService, session::local::LocalSessionManager};
         use rmcp::{RoleClient, ServiceExt};
 
         use super::*;
@@ -2229,6 +2338,10 @@ mod tests {
         }
 
         async fn serve(files: &[(&str, &str)]) -> (tempfile::TempDir, String) {
+            serve_with_origins(files, "https://app.example.com,http://localhost:*").await
+        }
+
+        async fn serve_with_origins(files: &[(&str, &str)], origins: &str) -> (tempfile::TempDir, String) {
             let (dir, store) = crate::store::tests::store_with(files);
             let vectors = Arc::new(crate::embed::Vectors::default());
             let ctx =
@@ -2236,7 +2349,7 @@ mod tests {
             let service = StreamableHttpService::new(
                 move || Ok(Server::new(Arc::clone(&ctx))),
                 LocalSessionManager::default().into(),
-                StreamableHttpServerConfig::default().disable_allowed_hosts(),
+                http_config(origins),
             );
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}/mcp", listener.local_addr().unwrap());
@@ -2262,6 +2375,52 @@ mod tests {
 
         fn user(answer: Option<ElicitationAction>) -> User {
             User { answer, asked: Arc::new(AtomicUsize::new(0)), tasks: false }
+        }
+
+        /// POSTs a hand-made `server/discover` (the client sends no Origin of its own) and returns the status.
+        async fn discover(url: &str, origin: Option<&str>, host: Option<&str>) -> u16 {
+            let meta = json!({
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientInfo": {"name": "teste", "version": "1"},
+                "io.modelcontextprotocol/clientCapabilities": {},
+            });
+            let mut req = reqwest::Client::new()
+                .post(url)
+                .header("Accept", "application/json, text/event-stream")
+                .header("MCP-Protocol-Version", "2026-07-28")
+                .header("Mcp-Method", "server/discover")
+                .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {"_meta": meta}}));
+            if let Some(o) = origin {
+                req = req.header("Origin", o);
+            }
+            if let Some(h) = host {
+                req = req.header("Host", h);
+            }
+            req.send().await.unwrap().status().as_u16()
+        }
+
+        #[tokio::test]
+        async fn a_browser_origin_must_be_allowed_and_other_clients_pass() {
+            let (_dir, url) = serve(&[]).await;
+            for (origin, host, status) in [
+                (Some("https://evil.example"), None, 403),
+                (Some("null"), None, 403),
+                (Some("https://app.example.com"), None, 200),
+                (Some("http://localhost:5173"), None, 200),
+                (None, None, 200),
+                (None, Some("notas.example.com"), 200),
+            ] {
+                assert_eq!(discover(&url, origin, host).await, status, "{origin:?} {host:?}");
+            }
+        }
+
+        // The production default (MCP_ALLOWED_ORIGINS unset): no browser origin may pass.
+        #[tokio::test]
+        async fn with_no_allowed_origins_every_browser_origin_is_refused() {
+            let (_dir, url) = serve_with_origins(&[], "").await;
+            for (origin, status) in [(Some("https://evil.example"), 403), (Some("null"), 403), (None, 200)] {
+                assert_eq!(discover(&url, origin, None).await, status, "{origin:?}");
+            }
         }
 
         #[tokio::test]

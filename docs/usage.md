@@ -143,6 +143,7 @@ A call that cannot be done comes back as a result with the reason, so the assist
 - *not found*: the note doesn't exist. Find it with `search` first.
 - *already exists*: `write` on an existing note. Pass `overwrite: true`, or use `edit`.
 - *checksum*: the note changed since it was read. Read it again.
+- *frontmatter is not valid YAML*: `write`, or `edit` with `metadata`, would have dropped the block, so nothing was changed. Fix the block (on an existing note, with `edit` `find_replace`) and retry.
 - *find_text occurs N times*: make `find_text` longer, or set `expected_replacements`.
 - *unknown project*: use the name `project` lists.
 

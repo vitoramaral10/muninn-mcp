@@ -14,6 +14,8 @@ Only the latest release is supported.
 - on a private network that only trusted clients reach;
 - behind a gateway or reverse proxy that authenticates clients (OAuth, API keys, mTLS) and forwards to Muninn.
 
+**Web pages cannot drive it from a browser.** A request that carries an `Origin` header (a browser always sends one) gets a 403 unless the origin is listed in `MCP_ALLOWED_ORIGINS`; this also stops DNS rebinding. Clients outside a browser send no `Origin` and are not affected, and any `Host` is accepted.
+
 **Paths cannot leave the notes folder.** Before touching the filesystem, every path from a client is checked. It may not contain:
 
 - a `..` segment;

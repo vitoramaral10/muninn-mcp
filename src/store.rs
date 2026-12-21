@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS vectors(hash TEXT NOT NULL, model TEXT NOT NULL, vec 
 ";
 
 /// Bumped whenever note parsing changes what it extracts.
-const PARSER_VERSION: &str = "4";
+const PARSER_VERSION: &str = "5";
 
 /// Longest chunk embedded for a note section; longer sections are cut with overlap.
 const CHUNK_CHARS: usize = 900;
@@ -96,6 +96,7 @@ pub struct Store {
     pub db: Mutex<Connection>,
     pub root: PathBuf,
     pub project: String,
+    writing: Mutex<()>,
 }
 
 /// The text an observation is indexed and embedded as.
@@ -256,7 +257,12 @@ impl Store {
             conn.execute("UPDATE notes SET checksum='', size=-1", [])?;
             conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('parser', ?1)", [PARSER_VERSION])?;
         }
-        Ok(Self { db: Mutex::new(conn), root, project })
+        Ok(Self { db: Mutex::new(conn), root, project, writing: Mutex::new(()) })
+    }
+
+    /// One write at a time, from reading the note to its index update; take it before `conn()`, never after.
+    pub fn write_lock(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.writing.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {

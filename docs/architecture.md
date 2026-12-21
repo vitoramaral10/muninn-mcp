@@ -141,7 +141,7 @@ The same machinery searches observations (`items: ["observation"]`) and relation
 
 **Every write is atomic.** The new text goes to a temporary file in the same folder, which is then renamed over the note. A reader, `git` or a sync tool never sees half a file. Each write's temporary file has a unique name, so two writes to one note cannot interfere.
 
-**Concurrent edits are guarded by checksums.** `read` returns the note's checksum. `write`, `edit`, `move` and `delete` accept it as `expected_checksum` and refuse to act if the file has changed since. Without it, the last write wins.
+**Concurrent edits are guarded by checksums.** `read` returns the note's checksum. `write`, `edit`, `move` and `delete` accept it as `expected_checksum` and refuse to act if the file has changed since. The server runs one write at a time, from reading the note to indexing it, so two simultaneous edits both land; `write` with `overwrite` and no checksum still replaces whatever is there.
 
 **`write` composes the frontmatter in a fixed order:** `title`, `type`, `permalink` and `tags` first, then any other fields given. A new note's permalink comes from its path.
 

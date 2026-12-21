@@ -20,7 +20,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use axum::Router;
 use log::{info, warn};
-use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager};
+use rmcp::transport::streamable_http_server::{StreamableHttpService, session::local::LocalSessionManager};
 
 fn env(key: &str, default: &str) -> String {
     std::env::var(key).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string())
@@ -112,8 +112,7 @@ async fn serve() -> Result<()> {
     let service = StreamableHttpService::new(
         move || Ok(mcp::Server::new(Arc::clone(&ctx))),
         LocalSessionManager::default().into(),
-        // Clients may reach this behind a proxy under any host name, not only localhost.
-        StreamableHttpServerConfig::default().disable_allowed_hosts(),
+        mcp::http_config(&env("MCP_ALLOWED_ORIGINS", "")),
     );
     let addr: SocketAddr = format!("{}:{}", env("MCP_HOST", "0.0.0.0"), env("MCP_PORT", "8000")).parse()?;
     let app = Router::new().nest_service("/mcp", service);

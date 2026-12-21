@@ -4,6 +4,14 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 [release-please](https://github.com/googleapis/release-please) writes each release's entry from the
 `feat:` and `fix:` commits; the earlier entries follow [Keep a Changelog](https://keepachangelog.com).
 
+## [0.3.1](https://github.com/vitoramaral10/muninn-mcp/compare/v0.3.0...v0.3.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **notes:** keep notes intact under concurrent and broken writes ([303adb4](https://github.com/vitoramaral10/muninn-mcp/commit/303adb4ca385dc15401ae590198bf921b8f8dc42))
+* **notes:** keep notes intact under concurrent and broken writes ([097a58d](https://github.com/vitoramaral10/muninn-mcp/commit/097a58d0ad0648443781661ab758c9bb1c171b5f))
+
 ## [0.3.0] - 2026-11-30
 
 ### Added
